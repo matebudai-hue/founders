@@ -181,14 +181,18 @@ export async function startTrainer(store, root, code) {
     const curKey = phaseOf(state.phase).key;
     const moveSel = pid => h('select', { onchange: e => { if (e.target.value !== '') apply(L.movePlayer(state, pid, e.target.value === '-' ? null : e.target.value)); } },
       h('option', { value: '' }, 'Áthelyezés…'), state.groups.map(g => h('option', { value: g.id }, g.name)), h('option', { value: '-' }, 'Csoporton kívülre'));
+    const memberHead = () => h('thead', {}, h('tr', {}, h('th', {}, 'Név'), h('th', {}, 'Szerep'), h('th', {}, 'Kész'), h('th', {}, 'Csoport'), h('th', {}, '')));
     const playerRow = (pid, g) => h('tr', {},
       h('td', {}, h('span', { class: online(pid) ? 'dot on' : 'dot' }), name(pid), g && g.scribe === pid ? h('span', { class: 'tag' }, 'jegyző') : null),
       g ? h('td', {}, h('select', { onchange: e => apply(L.setRole(state, pid, e.target.value || null)) },
         h('option', { value: '' }, '–'), letters(L.groupN(g)).map(l => h('option', { value: l, selected: state.roles[pid] === l }, l)))) : h('td', {}),
       h('td', {}, curKey && !L.GRP_KEYS.includes(curKey) ? keyStatus(pid, curKey) : ''),
       h('td', {}, moveSel(pid)),
-      h('td', {}, h('button', { class: 'small', onclick: () => mergeDialog(pid) }, 'Összevonás'),
-        h('button', { class: 'small danger', onclick: () => { if (confirm(`Eltávolítod: ${name(pid)}?`)) apply(L.removePlayer(state, pid)); } }, 'Eltávolítás')));
+      h('td', {}, h('select', { onchange: e => {
+        const v = e.target.value; e.target.value = '';
+        if (v === 'merge') mergeDialog(pid);
+        if (v === 'remove' && confirm(`Eltávolítod: ${name(pid)}?`)) apply(L.removePlayer(state, pid));
+      } }, h('option', { value: '' }, 'Egyéb…'), h('option', { value: 'merge' }, 'Összevonás (újracsatlakozás)'), h('option', { value: 'remove' }, 'Eltávolítás'))));
     return h('section', { class: 'panel' }, h('h2', {}, 'Csoportok'),
       h('div', { class: 'actions' },
         h('button', { onclick: () => { if (!state.groups.length || confirm('Az automatikus bontás felülírja a mostani csoportokat és szerepeket. Folytatod?')) apply(L.autoGroups(state)); } }, 'Automatikus csoportbontás'),
@@ -205,8 +209,8 @@ export async function startTrainer(store, root, code) {
           h('button', { class: 'small', onclick: () => apply(L.assignRoles(state, g.id)) }, 'Szerepek sorsolása'),
           h('button', { class: 'small', onclick: () => { const t = prompt('Csoport neve:', g.name); if (t) apply(L.renameGroup(state, g.id, t)); } }, 'Átnevezés'),
           !g.members.length ? h('button', { class: 'small danger', onclick: () => apply(L.removeGroup(state, g.id)) }, 'Törlés') : null),
-        h('table', { class: 'data' }, h('tbody', {}, g.members.map(p => playerRow(p, g))))))),
-      free.length ? h('div', { class: 'gcard free' }, h('b', {}, 'Csoporton kívül'), h('table', { class: 'data' }, h('tbody', {}, free.map(p => playerRow(p, null))))) : null);
+        h('table', { class: 'data members' }, memberHead(), h('tbody', {}, g.members.map(p => playerRow(p, g))))))),
+      free.length ? h('div', { class: 'gcard free' }, h('b', {}, 'Csoporton kívül'), h('table', { class: 'data members' }, memberHead(), h('tbody', {}, free.map(p => playerRow(p, null))))) : null);
   }
 
   function mergeDialog(newPid) {

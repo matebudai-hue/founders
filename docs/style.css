@@ -63,7 +63,9 @@ main.dash { max-width: 1200px; margin: 0 auto; }
 .phase-now { font-size: 1.1rem; }
 .tabs { display: flex; flex-wrap: wrap; gap: .3rem; }
 .tabs button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
-.groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: .8rem; }
+.groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(540px, 1fr)); gap: .8rem; }
+table.members td, table.members th { white-space: nowrap; vertical-align: middle; }
+table.members select { max-width: 150px; }
 .gcard { border: 1px solid var(--line); border-radius: 10px; padding: .6rem; margin: .4rem 0; }
 .gcard.free { background: #fff8e8; }
 .gcard select { padding: .25rem; }
