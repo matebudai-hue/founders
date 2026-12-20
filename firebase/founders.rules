@@ -1,0 +1,40 @@
+    // ---- Alapítók (founders) – kezdete ----
+    match /founders/{code} {
+      allow create: if request.auth != null &&
+        request.resource.data.trainerUid == request.auth.uid;
+      allow read, update, delete: if request.auth != null &&
+        resource.data.trainerUid == request.auth.uid;
+
+      function foundersTrainer() {
+        return request.auth != null &&
+          get(/databases/$(database)/documents/founders/$(code)).data.trainerUid == request.auth.uid;
+      }
+
+      match /players/{pid} {
+        allow create: if request.auth != null &&
+          exists(/databases/$(database)/documents/founders/$(code)) &&
+          request.resource.data.authUid == request.auth.uid &&
+          request.resource.data.playerId == pid &&
+          request.resource.data.name is string &&
+          request.resource.data.name.size() > 0 &&
+          request.resource.data.name.size() <= 20 &&
+          request.resource.data.sub is map &&
+          request.resource.data.keys().hasOnly(['playerId', 'authUid', 'name', 'joinedAt', 'lastSeenAt', 'sub']);
+        allow read: if request.auth != null &&
+          (resource.data.authUid == request.auth.uid || foundersTrainer());
+        allow update: if foundersTrainer() || (
+          request.auth != null &&
+          resource.data.authUid == request.auth.uid &&
+          request.resource.data.authUid == resource.data.authUid &&
+          request.resource.data.playerId == resource.data.playerId &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'lastSeenAt', 'sub']));
+        allow delete: if foundersTrainer();
+      }
+
+      match /views/{pid} {
+        allow read: if foundersTrainer() || (request.auth != null &&
+          get(/databases/$(database)/documents/founders/$(code)/players/$(pid)).data.authUid == request.auth.uid);
+        allow write: if foundersTrainer();
+      }
+    }
+    // ---- Alapítók (founders) – vége ----
