@@ -72,8 +72,10 @@ test('teljes menet 9 fővel (5 + 4)', () => {
   s = L.openPhase(run(s, ps), 'F6').state;
   for (const p of ps) submit(p, 'est', { others: 30, self: 10 });
   s = L.openPhase(run(s, ps), 'F7').state;
+  assert.equal(L.buildView(s, ps[3]).summary, undefined, 'a saját eredmény a tréner jeléig rejtve marad');
+  s.showSummary = true;
   v = L.buildView(s, ps[3]);
-  assert.ok(v.summary && v.summary.shift13 != null);
+  assert.ok(v.summary && v.summary.shift13 != null && v.summary.othersAvg != null);
   s = L.openPhase(s, 'F8').state;
   for (const p of ps) submit(p, 'transfer', { situation: 'bónusz', tool: 0, text: '' });
   s = L.openPhase(run(s, ps), 'F9').state;

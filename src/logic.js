@@ -13,7 +13,7 @@ export function newState(title) {
   return {
     v: 1, title: title || 'Alapítók', phase: 'F0',
     groups: [], roles: {}, rec: {}, grec: {}, reopen: {}, names: {}, order: [], removed: {},
-    showSummary: true,
+    showSummary: false,
     projector: { view: 'K1', gid: null, step: 1, anon: false, pid: null },
     log: [],
   };
@@ -358,6 +358,7 @@ export function buildView(s, player) {
   view.group = {
     name: g.name, n, letters: letters(n), profit: profit(n), isScribe,
     scribeName: g.scribe ? nameOf(s, g.scribe) : null, size: g.members.length,
+    members: g.members.map(p => nameOf(s, p)),
   };
   const rec = s.rec[pid] || {};
   const grec = s.grec[g.id] || {};
@@ -377,6 +378,7 @@ export function buildView(s, player) {
   if (view.showSummary) {
     const m = personMetrics(rec, { D2: grec.G2, D4: grec.G4 }, s.roles[pid], n);
     view.summary = { role: s.roles[pid] || null, n, D1: rec.D1?.w || null, D2: grec.G2?.w || null, D3: rec.D3?.w || null, D4: grec.G4?.w || null, ...m };
+    view.summary.othersAvg = mean(g.members.filter(p => p !== pid).map(p => shift(s.rec[p]?.D1?.w, s.rec[p]?.D3?.w)));
   }
   return view;
 }

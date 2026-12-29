@@ -1,154 +1,67 @@
-# Teljes végigjátszás helyi szerverrel: 1 tréner + kivetítő + 9 résztvevő (5 + 4 fős csoport).
-# Futtatás: node local.mjs & python3 test/e2e.py
-import re, sys, time
+# Teljes végigjátszás: tréner + kivetítő + próbarésztvevők + egy telefon, aki egyben jegyző.
+# Futtatás: node local.mjs & python3 test/e2e.py [próbarésztvevők száma] [demo|local]
+import os
+import re,sys,time
 from playwright.sync_api import sync_playwright
-
-BASE = 'http://localhost:8090/'
-N = int(sys.argv[1]) if len(sys.argv) > 1 else 9
-SHOTS = '/tmp/shots/'
-errors = []
-
-def watch(page, who):
-    page.on('dialog', lambda d: d.accept())
-    page.on('pageerror', lambda e: errors.append(f'{who}: {e}'))
-    page.on('console', lambda m: errors.append(f'{who}: {m.text}') if m.type == 'error' else None)
-
-def wait_text(page, text, timeout=15000):
-    page.get_by_text(text, exact=False).first.wait_for(timeout=timeout)
-
+BOTS=int(sys.argv[1]) if len(sys.argv)>1 else 9
+MODE=sys.argv[2] if len(sys.argv)>2 else 'demo'
+B='http://localhost:8090/?'+('demo' if MODE=='demo' else 'tr')
+J='http://localhost:8090/?'+('demo&' if MODE=='demo' else '')
+D=f'/tmp/e2e{BOTS}{MODE}/';os.makedirs(D,exist_ok=True)
+errs=[]
+def w(p,n):
+    p.on('pageerror',lambda e:errs.append(f'{n}: {e}'));p.on('console',lambda m:errs.append(f'{n}: {m.text}') if m.type=='error' else None);p.on('dialog',lambda d:(errs.append(n+' NATIV ABLAK'),d.accept()))
 with sync_playwright() as p:
-    br = p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--no-sandbox'])
-    tctx = br.new_context(viewport={'width': 1300, 'height': 900})
-    tr = tctx.new_page(); watch(tr, 'tréner')
-    tr.goto(BASE + '?tr')
-    tr.get_by_placeholder('Pl. Telekom').fill('Próbajáték')
-    tr.get_by_role('button', name='Új foglalkozás indítása').click()
-    tr.wait_for_url(re.compile(r'\?t='))
-    code = tr.url.split('?t=')[1]
-    print('kód:', code)
-    proj = tctx.new_page(); watch(proj, 'kivetítő')
-    proj.goto(BASE + '?p=' + code)
-    wait_text(proj, 'Lépj be a telefonodon')
-
-    ps = []
-    for i in range(N):
-        c = br.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
-        pg = c.new_page(); watch(pg, f'r{i}')
-        pg.goto(BASE + '?j=' + code)
-        pg.get_by_placeholder('Becenév').fill(f'Játékos{i}')
-        pg.get_by_role('button', name='Belépek').click()
-        wait_text(pg, 'Mindjárt kezdünk')
-        ps.append(pg)
-    wait_text(proj, f'{N} fő csatlakozott')
-    proj.screenshot(path=SHOTS + 'k1.png')
-
-    def next_phase(label):
-        tr.get_by_role('button', name=re.compile('^Következő: ' + label)).click()
-        tr.wait_for_timeout(500)
-
-    tr.get_by_role('button', name='Automatikus csoportbontás').click()
-    tr.wait_for_timeout(600)
-    next_phase('Tanácsadói egyéni')
-
-    def fill_weights(pg, w):
-        nums = pg.locator('.weights input[type=number]')
-        for k in range(4):
-            nums.nth(k).fill(str(w[k]))
-
-    for i, pg in enumerate(ps):
-        wait_text(pg, 'Tanácsadói feladat')
-        fill_weights(pg, [40, 20, 20, 20] if i % 2 else [10, 30, 30, 30])
-        pg.get_by_placeholder('Indoklás').fill(f'Tanácsadói indoklás {i}')
-        if i == 0: pg.screenshot(path=SHOTS + 'p_d1.png', full_page=True)
-        pg.get_by_role('button', name='Beküldés').click()
-    for pg in ps: wait_text(pg, 'Beküldve ✓')
-
-    next_phase('Tanácsadói közös')
-    # jegyző keresése
-    scribes = []
-    for pg in ps:
-        wait_text(pg, 'közös')
-        if pg.get_by_text('Te vagy a csoport jegyzője').count(): scribes.append(pg)
-    assert len(scribes) == 2, f'jegyzők: {len(scribes)}'
-    for k, sp in enumerate(scribes):
-        fill_weights(sp, [30, 30, 20, 20])
-        sp.get_by_placeholder('A csoport közös indoklása').fill(f'Közös indoklás {k}')
-    time.sleep(2)
-    others = [pg for pg in ps if pg not in scribes]
-    wait_text(others[0], '30 / 30 / 20 / 20')  # élő tükör
-    others[0].screenshot(path=SHOTS + 'p_mirror.png', full_page=True)
-    for sp in scribes: sp.get_by_role('button', name='Beküldés a csoport nevében').click()
-    for pg in ps: wait_text(pg, 'A csoport közös javaslata')
-
-    next_phase('Szereposztás')
-    for i, pg in enumerate(ps):
-        wait_text(pg, 'alapító.')
-        if i == 0: pg.screenshot(path=SHOTS + 'p_d3.png', full_page=True)
-        fill_weights(pg, [0, 60, 30, 10] if i % 3 else [50, 10, 20, 20])
-        pg.get_by_placeholder('Indoklás').fill(f'Alapítói indoklás {i}')
-        pg.get_by_role('button', name='Beküldés').click()
-    for pg in ps: wait_text(pg, 'Beküldve ✓')
-
-    next_phase('Saját gyengeség')
-    for i, pg in enumerate(ps):
-        wait_text(pg, 'Mielőtt tárgyaltok')
-        pg.locator('textarea').nth(0).fill(f'Gyenge pont {i}')
-        pg.get_by_role('button', name='Beküldés').click()
-    for pg in ps: wait_text(pg, 'Beküldve ✓')
-
-    next_phase('Taggyűlés')
-    for sp in scribes:
-        wait_text(sp, 'Taggyűlés')
-        fill_weights(sp, [20, 40, 20, 20])
-        sp.get_by_role('button', name='Beküldés a csoport nevében').click()
-    for pg in ps: wait_text(pg, 'A taggyűlés döntése megszületett')
-
-    next_phase('Vakfolt')
-    for i, pg in enumerate(ps):
-        wait_text(pg, 'Becslés')
-        inp = pg.locator('input[type=number]')
-        inp.nth(0).fill('30'); inp.nth(1).fill(str(5 + i))
-        pg.get_by_role('button', name='Beküldés').click()
-    for pg in ps: wait_text(pg, 'Beküldve ✓')
-
-    next_phase('Kivezetés')
-    wait_text(ps[0], 'A saját összegzésed')
-    ps[0].screenshot(path=SHOTS + 'p_summary.png', full_page=True)
-
-    for view in ['Állapot', 'Négy döntés', 'Indoklások', 'Vakfolt', 'Csoportok', 'A két eszköz', 'Gyenge pontok']:
-        tr.locator('.tabs').get_by_role('button', name=view).click()
-        tr.wait_for_timeout(900)
-        if view == 'Négy döntés':
-            tr.get_by_role('button', name='Alapítói döntések felfedése').click(); tr.wait_for_timeout(900)
-        proj.screenshot(path=SHOTS + 'proj_' + view.replace(' ', '_') + '.png', full_page=True)
-
-    next_phase('Átvitel')
-    for i, pg in enumerate(ps):
-        wait_text(pg, 'Mit viszel magaddal')
-        pg.locator('textarea').nth(0).fill('Év végi bónusz')
-        pg.locator('input[type=radio]').nth(i % 3).check()
-        pg.get_by_role('button', name='Beküldés').click()
-    for pg in ps: wait_text(pg, 'Köszönöm')
-    tr.locator('.tabs').get_by_role('button', name='Átvitel').click(); tr.wait_for_timeout(900)
-    proj.screenshot(path=SHOTS + 'proj_atvitel.png', full_page=True)
-
-    # visszanyitás próbája
-    tr.locator('section:has(h2:has-text("Beküldések"))').get_by_role('button', name='Megnyitás').click()
-    tr.wait_for_timeout(400)
-    tr.get_by_role('button', name='Visszanyit').nth(2).click()  # az első tag D1-e
-    tr.wait_for_timeout(1500)
-    reopened = [pg for pg in ps if pg.get_by_text('Tanácsadói feladat').count()]
-    assert len(reopened) == 1, f'visszanyitott: {len(reopened)}'
-    pg = reopened[0]
-    fill_weights(pg, [25, 25, 25, 25]); pg.get_by_placeholder('Indoklás').fill('Javított')
-    pg.get_by_role('button', name='Beküldés').click()
-    wait_text(pg, 'Köszönöm')
-    wait_text(tr, '25 / 25 / 25 / 25 — Javított')
-    next_phase('Lezárva')
-    wait_text(ps[1], 'Köszönöm, hogy játszottál')
-    tr.screenshot(path=SHOTS + 'trainer.png', full_page=True)
-    br.close()
-
-bad = [e for e in errors if 'favicon' not in e]
-print('HIBÁK:', len(bad)); [print(' ', e) for e in bad[:20]]
-print('KÉSZ')
+    b=p.chromium.launch(executable_path='/usr/bin/google-chrome',args=['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--ignore-gpu-blocklist'])
+    c=b.new_context(viewport={'width':1360,'height':900});t=c.new_page();w(t,'T');t.goto(B);t.wait_for_timeout(800);t.screenshot(path=D+'d0.png')
+    t.fill('#cim','Vezetőképzés, 2. nap');t.click('button.primary.big');t.wait_for_url(re.compile('t='));code=t.url.split('t=')[1];t.wait_for_timeout(800)
+    t.click('button:has-text("Próbarésztvevők")');t.fill('dialog input[type=number]',str(BOTS));t.click('dialog >> text=Hozzáadom');t.wait_for_timeout(2500)
+    c2=c if MODE=='demo' else b.new_context();ph=c2.new_page();ph.set_viewport_size({'width':390,'height':844});w(ph,'P');ph.goto(J+'j='+code);ph.fill('#nev','Máté');ph.click('text=Belépek');ph.wait_for_selector('text=Szia, Máté',timeout=20000)
+    pr=c.new_page();pr.set_viewport_size({'width':1280,'height':720});w(pr,'K');pr.goto(J+'p='+code);pr.wait_for_timeout(2500);pr.screenshot(path=D+'k_K1.png')
+    t.bring_to_front();t.wait_for_timeout(500);t.screenshot(path=D+'d1.png')
+    t.click('text=Csoportok kialakítása');t.wait_for_timeout(1500);t.click('.person:has-text("Máté")');t.check('dialog input[type=checkbox]');t.click('dialog >> button.primary');t.wait_for_timeout(500);ph.bring_to_front();ph.wait_for_timeout(3000);ph.screenshot(path=D+'p0.png')
+    n=[1]
+    def s(x):ph.wait_for_timeout(1600);ph.screenshot(path=D+f'p{n[0]}_{x}.png');n[0]+=1
+    def nxt(force=True):
+        t.bring_to_front();t.wait_for_timeout(300);t.click('[data-f=next]');t.wait_for_timeout(500)
+        if t.locator('dialog[open]').count():
+            print('  figyelmeztetés:',t.locator('dialog[open]').inner_text().replace('\n',' | ')[:200]);t.click('dialog >> button.primary')
+        ph.bring_to_front();ph.wait_for_timeout(1200)
+    def skip():
+        if ph.locator('.skip:not(.hide)').count():ph.evaluate("document.querySelector('.skip').click()")
+        ph.wait_for_timeout(700)
+    def setw(ws):
+        for i in range(4):ph.evaluate("([i,v])=>{const e=document.querySelector(`.sl input[data-k='${i}']`);e.value=v;e.dispatchEvent(new Event('input'))}",[i,0])
+        for i,v in enumerate(ws):ph.evaluate("([i,v])=>{const e=document.querySelector(`.sl input[data-k='${i}']`);e.value=v;e.dispatchEvent(new Event('input'))}",[i,v])
+    go=lambda:ph.click('.go')
+    nxt();skip();s('brief');go();s('adat');go();s('nulla');setw([20,25,35,20]);s('oszt');go();ph.fill('textarea','A munka tartotta életben a céget.');go();s('kesz')
+    t.bring_to_front();t.wait_for_timeout(5000);t.screenshot(path=D+'d2.png',full_page=True)
+    nxt();s('csop')
+    scribe=ph.locator('text=Te vagy a jegyző').count();assert scribe==1
+    if scribe:go();setw([25,30,25,20]);go();ph.fill('textarea','Közös indok');go()
+    else:ph.wait_for_timeout(1500);s('tukor')
+    t.bring_to_front();t.wait_for_timeout(7000)
+    nxt();skip();s('boritek');go();ph.wait_for_timeout(1500);s('szerep');go();s('dontes');setw([10,60,10,20]);s('dontes2');go();ph.fill('textarea','Én dolgoztam a legtöbbet.');go()
+    t.bring_to_front();t.wait_for_timeout(5500);nxt();ph.fill('textarea','Mondhatják, hogy a saját munkámat emelem ki.');s('gyenge');go()
+    t.bring_to_front();t.wait_for_timeout(5500);nxt();s('taggy')
+    if scribe:go();setw([20,45,20,15]);go()
+    t.bring_to_front();t.wait_for_timeout(7000);nxt();s('becs')
+    ph.evaluate("()=>document.querySelectorAll('.sl input').forEach((e,i)=>{e.value=i?10:30;e.dispatchEvent(new Event('input'))})");go()
+    t.bring_to_front();t.wait_for_timeout(5500);nxt();s('kivet')
+    t.bring_to_front();t.wait_for_timeout(1000);t.screenshot(path=D+'d3.png',full_page=True)
+    for v,name in [('K2',''),('KT','Két asztal'),('K5','Vakfolt'),('K3','Négy döntés'),('K4','Indoklások'),('K6','Csoportok döntései'),('K8','Gyenge pontok'),('K7','A két eszköz')]:
+        t.bring_to_front();t.evaluate(f"document.querySelector('[data-f=v{v}]').click()");t.wait_for_timeout(400)
+        if t.locator('[data-f=rev]').count():t.click('[data-f=rev]');t.wait_for_timeout(300)
+        pr.bring_to_front();pr.wait_for_timeout(4000 if v=='KT' else 900);pr.screenshot(path=D+f'k_{v}.png')
+    t.bring_to_front();t.click('text=A résztvevők a telefonjukon');t.wait_for_timeout(500);ph.bring_to_front();ph.wait_for_timeout(3500);s('o1');go();s('o2');go();s('o3');go()
+    nxt();ph.fill('textarea','Év végi bónuszok');ph.click('.opt >> nth=0');s('atv');go();s('atv2')
+    t.bring_to_front();t.wait_for_timeout(5000);t.evaluate("document.querySelector('[data-f=vK9]').click()");pr.bring_to_front();pr.wait_for_timeout(900);pr.screenshot(path=D+'k_K9.png')
+    # visszanyitás: a telefon a korábbi válaszból indul, és újra beküldhető
+    t.bring_to_front();t.click('tr:has(th:has-text("Máté")) .cell >> nth=0');t.wait_for_timeout(300);t.screenshot(path=D+'d_valasz.png');t.click('dialog >> text=Visszanyitom');t.wait_for_timeout(1200)
+    ph.bring_to_front();ph.wait_for_selector('text=Mi alapján osszák el?');s('vissza')
+    assert ph.evaluate("[...document.querySelectorAll('.sl output')].map(e=>+e.textContent)")==[20,25,35,20]
+    setw([25,25,25,25]);go();ph.fill('textarea','Javított válasz');go();ph.wait_for_selector('text=Ezt viszed magaddal')
+    t.bring_to_front();t.wait_for_selector('.cell:has-text("Javított válasz")')
+    nxt();s('vege');ph.reload();ph.wait_for_selector('text=Köszönjük, Máté');b.close()
+print('HIBÁK',len(errs));[print(' ',e[:300]) for e in errs[:12]]
+sys.exit(1 if errs else 0)

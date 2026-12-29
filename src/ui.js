@@ -1,5 +1,5 @@
 // Kis DOM-segédek és közös megjelenítő elemek.
-import { CRITERIA, FOUNDERS, shares, fmtM, weightSum } from './engine.js';
+import { CRITERIA, FOUNDERS, fmtM } from './engine.js';
 
 export function h(tag, attrs = {}, ...kids) {
   const el = document.createElement(tag);
@@ -19,25 +19,18 @@ export function h(tag, attrs = {}, ...kids) {
   return el;
 }
 
+export const fmtShort = m => m.toFixed(2).replace('.', ',');
+export const params = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
+// Belső hivatkozás; a kipróbáló mód jelzőjét megtartja.
+export const link = q => location.origin + location.pathname + '?' + (params.has('demo') ? 'demo&' : '') + Object.entries(q).map(([k, v]) => v === '' ? k : k + '=' + encodeURIComponent(v)).join('&');
+
 export const paras = list => (Array.isArray(list) ? list : [list]).map(t => h('p', {}, t));
 
 export function founderTable(letters, highlight) {
-  return h('table', { class: 'data' },
-    h('thead', {}, h('tr', {}, h('th', {}, 'Alapító'), h('th', {}, 'Tőke (M Ft)'), h('th', {}, 'Munka (óra)'), h('th', {}, 'Árbevétel (M Ft)'))),
+  return h('table', { class: 'fd' },
+    h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'Tőke'), h('th', {}, 'Munka'), h('th', {}, 'Árbevétel'))),
     h('tbody', {}, letters.map(l => h('tr', { class: l === highlight ? 'me' : null },
-      h('td', {}, l), h('td', {}, FOUNDERS[l].cap), h('td', {}, FOUNDERS[l].hours), h('td', {}, FOUNDERS[l].rev)))));
-}
-
-export function shareTable(w, n, letters, highlight, compare) {
-  const valid = weightSum(w) === 100;
-  const s = valid ? shares(w, n) : null;
-  const c = compare && weightSum(compare) === 100 ? shares(compare, n) : null;
-  return h('table', { class: 'data shares' },
-    h('thead', {}, h('tr', {}, h('th', {}, 'Alapító'), h('th', {}, 'Részesedés'), c ? h('th', {}, 'Változás') : null)),
-    h('tbody', {}, letters.map(l => h('tr', { class: l === highlight ? 'me' : null },
-      h('td', {}, l + (l === highlight ? ' (te)' : '')),
-      h('td', {}, s ? fmtM(s[l]) : '–'),
-      c ? h('td', {}, s ? signedM(s[l] - c[l]) : '–') : null))));
+      h('td', {}, l), h('td', {}, FOUNDERS[l].cap + ' M Ft'), h('td', {}, FOUNDERS[l].hours + ' óra'), h('td', {}, FOUNDERS[l].rev + ' M Ft')))));
 }
 
 export function signedM(ft) {
@@ -50,45 +43,31 @@ export const wText = w => w ? w.join(' / ') : '–';
 export function weightBar(w) {
   if (!w) return h('span', { class: 'muted' }, '–');
   return h('div', { class: 'wbar', title: CRITERIA.map((c, i) => c.label + ': ' + w[i]).join(', ') },
-    w.map((x, i) => x ? h('span', { class: 'c' + i, style: `flex:${x}` }, x >= 8 ? String(x) : '') : null));
+    w.map((x, i) => x ? h('span', { class: 'c' + i, style: `flex:${x}` }, x >= 10 ? String(x) : '') : null));
 }
 
 export function legend() {
   return h('div', { class: 'legend' }, CRITERIA.map((c, i) => h('span', {}, h('i', { class: 'c' + i }), c.label)));
 }
 
-// Súlybeállító: négy csúszka számmezővel, élő összeggel.
-export function weightEditor({ value, onChange, disabled }) {
-  const w = (value || [25, 25, 25, 25]).slice();
-  const box = h('div', { class: 'weights' });
-  const sumEl = h('div', { class: 'sum' });
-  const rows = CRITERIA.map((c, i) => {
-    const range = h('input', { type: 'range', min: 0, max: 100, step: 1, value: w[i], disabled, 'aria-label': c.label });
-    const num = h('input', { type: 'number', min: 0, max: 100, step: 1, inputmode: 'numeric', value: w[i], disabled, 'aria-label': c.label + ' pont' });
-    const set = (v, src) => {
-      let x = Math.round(Number(v));
-      if (!Number.isFinite(x)) x = 0;
-      x = Math.max(0, Math.min(100, x));
-      w[i] = x;
-      if (src !== range) range.value = x;
-      if (src !== num) num.value = x;
-      paintSum();
-      onChange?.(w.slice());
-    };
-    range.addEventListener('input', () => set(range.value, range));
-    num.addEventListener('input', () => { if (num.value !== '') set(num.value, num); });
-    num.addEventListener('blur', () => { if (num.value === '') set(0); });
-    return h('div', { class: 'wrow' }, h('label', {}, h('i', { class: 'c' + i }), c.label), range, num);
+export function legendShort() {
+  return h('div', { class: 'leg' }, ['Tőke', 'Munka', 'Árbevétel', 'Egyenlő'].map((c, i) => h('span', {}, h('i', { class: 'c' + i }), c)));
+}
+
+// Párbeszédablak a böngésző saját ablakai helyett. A gombok értékével tér vissza, mégse esetén null.
+export function dialog(title, body, buttons = [['Rendben', true]]) {
+  return new Promise(res => {
+    const done = v => { d.close(); d.remove(); res(v); };
+    const d = h('dialog', { class: 'dlg' }, h('h2', {}, title), body, h('div', { class: 'actions end' }, buttons.map(([t, v, cls]) => h('button', { class: cls || (v ? 'primary' : null), onclick: () => done(typeof v === 'function' ? v() : v) }, t))));
+    d.addEventListener('cancel', e => { e.preventDefault(); done(null); });
+    document.body.append(d); d.showModal();
   });
-  function paintSum() {
-    const s = weightSum(w);
-    sumEl.className = 'sum ' + (s === 100 ? 'ok' : 'bad');
-    sumEl.textContent = s === 100 ? 'Összesen 100 pont ✓' : s < 100 ? `Még ${100 - s} pontot oszthatsz el` : `${s - 100} ponttal több a 100-nál`;
-  }
-  paintSum();
-  box.append(...rows, sumEl);
-  box.getValue = () => w.slice();
-  return box;
+}
+export const ask = (title, text, yes = 'Folytatom') => dialog(title, h('div', {}, [text].flat().map(t => h('p', {}, t))), [['Mégse', null], [yes, true, 'primary']]);
+export async function askText(title, value = '', maxlength = 80) {
+  const i = h('input', { value, maxlength, 'aria-label': title });
+  setTimeout(() => i.select(), 30);
+  return dialog(title, i, [['Mégse', null], ['Mentés', () => i.value.trim() || null, 'primary']]);
 }
 
 export function toast(msg) {

@@ -1,88 +1,86 @@
 // Tréneri kezdőlap és dashboard.
-import { h, qrSvg, toast, download, wText } from './ui.js';
+import { h, qrSvg, toast, download, weightBar, dialog, ask, askText, link, params, fmtShort } from './ui.js';
 import * as L from './logic.js';
-import { PHASES, phaseIndex, phaseOf } from './texts.js';
-import { makeCode, letters, isValidWeights } from './engine.js';
+import { PHASES, phaseIndex, phaseOf, TEXT } from './texts.js';
+import { makeCode, letters, isValidWeights, fmtNum } from './engine.js';
+import { CUES, VIEWS, REVEAL } from './cues.js';
+import { addBots, botIds, createBotRunner } from './bots.js';
 
-const SESSIONS = 'founders.sessions';
+const SESSIONS = 'founders.sessions' + (params.has('demo') ? '.demo' : '');
 const listSessions = () => { try { return JSON.parse(localStorage.getItem(SESSIONS)) || []; } catch { return []; } };
 const rememberSession = (code, title) => {
   const list = listSessions().filter(s => s.code !== code);
   list.unshift({ code, title, at: Date.now() });
   localStorage.setItem(SESSIONS, JSON.stringify(list.slice(0, 50)));
 };
-export const baseUrl = () => location.origin + location.pathname;
-export const joinUrl = code => baseUrl() + '?j=' + code;
+export const joinUrl = code => link({ j: code });
 
 export async function startHome(store, root) {
-  await store.init();
-  const title = h('input', { placeholder: 'Pl. Telekom vezetőképzés, 2. nap', maxlength: 80 });
-  const btn = h('button', { class: 'primary', onclick: async () => {
-    btn.disabled = true;
-    const code = makeCode();
-    const t = title.value.trim() || 'Alapítók';
+  const demo = store.kind === 'demo';
+  const title = h('input', { placeholder: 'Például Vezetőképzés, 2. nap', maxlength: 80, id: 'cim' });
+  const problem = h('div', { role: 'alert' });
+  const btn = h('button', { class: 'primary big', onclick: async () => {
+    btn.disabled = true; problem.replaceChildren();
+    const code = makeCode(), t = title.value.trim() || 'Alapítók';
     try {
+      await store.init();
       await store.createGame(code, { title: t, state: L.newState(t) });
-      rememberSession(code, t);
-      location.href = baseUrl() + '?t=' + code;
-    } catch (e) { console.error(e); toast('Nem sikerült létrehozni a foglalkozást.'); btn.disabled = false; }
-  } }, 'Új foglalkozás indítása');
+      rememberSession(code, t); location.href = link({ t: code });
+    } catch (e) {
+      console.error(e); btn.disabled = false;
+      const perm = /permission/i.test(String(e.code || e.message));
+      problem.replaceChildren(h('div', { class: 'notice' }, h('b', {}, perm ? 'A játékszerveren még hiányzik az Alapítók engedélye.' : 'Nem sikerült elérni a játékszervert.'),
+        h('p', {}, perm ? 'A Firebase szabályai közé egyszer be kell illeszteni az Alapítók blokkját. Addig a kipróbáló módban mindent kipróbálhatsz.' : 'Ellenőrizd az internetkapcsolatot, és próbáld újra.'),
+        h('a', { href: location.pathname + '?demo' }, 'Kipróbáló mód megnyitása')));
+    }
+  } }, demo ? 'Próbafoglalkozás indítása' : 'Új foglalkozás indítása');
   const list = listSessions();
-  root.replaceChildren(h('main', { class: 'narrow' },
-    h('h1', {}, 'Alapítók'), h('p', { class: 'muted' }, 'Tréneri kezdőlap'),
-    h('label', {}, 'A foglalkozás neve', title), btn,
-    h('h2', {}, 'Foglalkozásaim ebben a böngészőben'),
-    list.length ? h('ul', { class: 'sessions' }, list.map(s => h('li', {},
-      h('a', { href: baseUrl() + '?t=' + s.code }, s.title || s.code), ' ', h('span', { class: 'muted' }, s.code + ' · ' + new Date(s.at).toLocaleDateString('hu-HU')))))
-      : h('p', { class: 'muted' }, 'Még nincs foglalkozás.'),
-    h('p', { class: 'muted small' }, 'Résztvevőként a tréner által kivetített QR-kóddal lehet belépni.')));
+  root.replaceChildren(h('main', { class: 'home' },
+    h('div', { class: 'homepic', 'aria-hidden': 'true' }),
+    h('div', { class: 'homebox' }, h('h1', {}, 'Alapítók'),
+      demo ? h('div', { class: 'notice' }, h('b', {}, 'Kipróbáló mód'), h('p', {}, 'Minden ebben a böngészőben marad, más telefonról nem lehet belépni. Próbarésztvevőkkel egyedül is végigjátszhatod.')) : null,
+      h('label', {}, 'A foglalkozás neve', title), btn, problem,
+      h('h2', {}, 'Korábbi foglalkozásaim'),
+      list.length ? h('ul', { class: 'sessions' }, list.map(s => h('li', {}, h('a', { href: link({ t: s.code }) }, s.title || s.code), h('span', {}, new Date(s.at).toLocaleDateString('hu-HU'))))) : h('p', {}, 'Itt jelennek meg, amiket ebből a böngészőből indítasz.'),
+      demo ? h('a', { href: location.pathname + '?tr' }, 'Vissza az éles tréneri kezdőlapra') : h('a', { href: location.pathname + '?demo' }, 'Kipróbáló mód, belépő résztvevők nélkül'))));
 }
 
 export async function startTrainer(store, root, code) {
   await store.init();
-  let game = null, state = null, players = [], ready = false;
-  let saveTimer = null, viewTimer = null, renderTimer = null;
-  const lastViews = new Map();
-  const open = new Set();
-  let selPhase = null;
+  let game = null, state = null, players = [], ready = false, saveTimer = null, viewTimer = null, renderTimer = null;
+  const lastViews = new Map(), runBots = createBotRunner(store, code);
+  let showLog = false, showSubs = true;
 
-  root.addEventListener('change', e => { if (e.target.tagName === 'SELECT') setTimeout(() => e.target.blur(), 0); }, true);
   store.watchGame(code, g => {
-    if (!g) { root.replaceChildren(h('main', { class: 'narrow' }, h('h2', {}, 'Nincs ilyen foglalkozás.'), h('a', { href: baseUrl() }, 'Vissza'))); return; }
-    if (g.trainerUid !== store.uid) {
-      root.replaceChildren(h('main', { class: 'narrow' }, h('h2', {}, 'Ez a foglalkozás egy másik böngészőben indult.'),
-        h('p', {}, 'A tréneri vezérlés annál a böngészőnél van, amelyikben a foglalkozást létrehoztad.'), h('a', { href: baseUrl() }, 'Kezdőlap')));
-      return;
-    }
+    if (!g) { message('Nincs ilyen foglalkozás', 'Ellenőrizd a hivatkozást.'); return; }
+    if (g.trainerUid !== store.uid) { message('Ez a foglalkozás egy másik böngészőben indult', 'Abban a böngészőben tudod vezérelni, amelyikben létrehoztad.'); return; }
     game = g;
-    if (!ready) { state = g.state; ready = true; rememberSession(code, state.title); tick(); }
-  }, e => console.error(e));
+    if (!ready) { state = g.state; ready = true; rememberSession(code, state.title); frame(); tick(); }
+  }, e => { console.error(e); message('Nem sikerült megnyitni', 'Ezt a foglalkozást ebből a böngészőből nem lehet elérni.'); });
   store.watchPlayers(code, list => { players = list; tick(); }, e => console.error(e));
+  const message = (t, p) => root.replaceChildren(h('main', { class: 'home' }, h('div', { class: 'homebox' }, h('h1', {}, t), h('p', {}, p), h('a', { href: link({ tr: '' }) }, 'Tréneri kezdőlap'))));
 
   function tick() {
     if (!ready) return;
     const r = L.reconcile(state, players);
     if (r.changed) setState(r.state, true);
-    scheduleViews();
-    scheduleRender();
+    scheduleViews(); scheduleRender(); runBots(() => state, () => players);
   }
   function setState(s, quiet) {
-    state = s;
-    clearTimeout(saveTimer);
+    state = s; clearTimeout(saveTimer);
     saveTimer = setTimeout(() => store.saveGame(code, { ...game, title: state.title, state }).catch(e => { console.error(e); toast('Mentési hiba: ' + e.message); }), 120);
-    if (!quiet) { scheduleViews(); scheduleRender(); }
+    if (!quiet) { scheduleViews(); scheduleRender(); runBots(() => state, () => players); }
   }
   function apply(res) {
-    if (res.error) { alert(res.error); return false; }
-    setState(res.state);
-    if (res.warning) toast(res.warning);
-    return true;
+    if (res.error) { dialog('Ezt most nem lehet', h('p', {}, res.error)); return false; }
+    setState(res.state); if (res.warning) toast(res.warning); return true;
   }
   function scheduleViews() { clearTimeout(viewTimer); viewTimer = setTimeout(syncViews, 150); }
-  async function syncViews() {
+  function syncViews() {
+    const bots = new Set(botIds(code));
     for (const p of players) {
-      const v = L.buildView(state, p);
-      const g = L.groupOf(state, p.playerId);
+      if (bots.has(p.playerId)) continue;
+      const v = L.buildView(state, p), g = L.groupOf(state, p.playerId);
       if (g && !v.removed) v.draft = L.scribeDraft(state, g, players);
       const s = JSON.stringify(v);
       if (lastViews.get(p.playerId) === s) continue;
@@ -90,184 +88,187 @@ export async function startTrainer(store, root, code) {
       store.setView(code, p.playerId, v).catch(e => { console.error(e); lastViews.delete(p.playerId); });
     }
   }
-  function scheduleRender() { clearTimeout(renderTimer); renderTimer = setTimeout(render, 120); }
+  function scheduleRender() { clearTimeout(renderTimer); renderTimer = setTimeout(render, 100); }
 
   const name = pid => state.names[pid] || '?';
   const playerById = pid => players.find(p => p.playerId === pid);
-  const online = pid => { const p = playerById(pid); return p && Date.now() - (p.lastSeenAt || 0) < 150_000; };
+  const online = pid => { const p = playerById(pid); return !!p && (botIds(code).includes(pid) || Date.now() - (p.lastSeenAt || 0) < 150_000); };
+  const active = () => state.order.filter(p => !state.removed?.[p]);
+  const btn = (label, onclick, cls) => h('button', { class: cls, onclick }, label);
 
-  // ---------- megjelenítés ----------
+  // ---------- keret: a kivetítő előnézete állandó, a többi rész újrarajzolódik ----------
+  const top = h('header', { class: 'top' }), steps = h('nav', { class: 'steps', 'aria-label': 'Fázisok' });
+  const nowEl = h('section', { class: 'now' }), groupsBox = h('section'), projCtl = h('div'), subsBox = h('section', { class: 'wide' }), foot = h('section', { class: 'wide' });
+  const preview = h('iframe', { title: 'A kivetítő előnézete', tabindex: -1 });
+  function frame() {
+    preview.src = link({ p: code, mini: '1' });
+    root.replaceChildren(top, steps, h('main', { class: 'dash' },
+      h('div', { class: 'col' }, nowEl, groupsBox),
+      h('aside', {}, h('h2', {}, 'Kivetítő'), h('div', { class: 'preview' }, preview), projCtl), subsBox, foot));
+    const fit = () => { const w = preview.parentElement.clientWidth; preview.style.transform = `scale(${w / 1280})`; };
+    new ResizeObserver(fit).observe(preview.parentElement); fit();
+  }
   function render() {
     if (!ready) return;
-    const y = window.scrollY;
     const act = document.activeElement;
-    if (act && root.contains(act) && act.tagName === 'SELECT') { setTimeout(scheduleRender, 800); return; } // nyitott lenyíló közben nem rajzol újra
-    root.replaceChildren(h('main', { class: 'dash' },
-      headerEl(), phaseEl(), projectorEl(), groupsEl(), submissionsEl(), logEl()));
-    window.scrollTo(0, y);
+    if (act && root.contains(act) && act.tagName === 'SELECT') { act.addEventListener('blur', scheduleRender, { once: true }); return; }
+    const y = scrollY, focus = act?.dataset?.f;
+    for (const [box, make] of [[top, topEl], [steps, stepsEl], [nowEl, nowPanel], [groupsBox, groupsEl], [projCtl, projectorEl], [subsBox, submissionsEl], [foot, logEl]]) box.replaceChildren(...make().filter(Boolean));
+    if (focus) root.querySelector(`[data-f="${focus}"]`)?.focus({ preventScroll: true });
+    scrollTo(0, y);
   }
 
-  function headerEl() {
-    const url = joinUrl(code);
-    return h('section', { class: 'panel head' },
-      h('div', {}, h('h1', {}, state.title), h('p', {}, 'Kód: ', h('b', { class: 'code' }, code), ' · ', h('a', { href: url, target: '_blank' }, url)),
-        h('p', { class: 'muted' }, `${state.order.filter(p => !state.removed?.[p]).length} résztvevő csatlakozott`),
-        h('div', { class: 'actions' },
-          h('button', { onclick: () => window.open(baseUrl() + '?p=' + code, 'founders-projector-' + code) }, 'Kivetítő ablak megnyitása'),
-          h('button', { onclick: () => download(`alapitok-${code}.csv`, L.toCsv(L.exportRows(state))) }, 'Export (Excel/CSV)'),
-          h('button', { onclick: () => { const t = prompt('A foglalkozás neve:', state.title); if (t && t.trim()) setState({ ...state, title: t.trim().slice(0, 80) }); } }, 'Átnevezés'),
-          h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: state.showSummary, onchange: e => setState({ ...state, showSummary: e.target.checked }) }), 'Saját összegzés a telefonon a kivezetéstől'))),
-      h('div', { class: 'qrbox' }, qrSvg(url, 4)));
+  function topEl() {
+    return [h('div', { class: 'ttl' }, h('h1', {}, state.title), btn('Átnevezés', async () => { const t = await askText('A foglalkozás neve', state.title); if (t) setState({ ...state, title: t }); }, 'link')),
+      h('div', { class: 'codebox' }, h('span', {}, 'Kód'), h('b', {}, code)),
+      h('div', { class: 'actions' }, btn('Belépési QR-kód', () => dialog('Belépés a játékba', h('div', { class: 'qrdlg' }, qrSvg(joinUrl(code), 6), h('p', {}, h('a', { href: joinUrl(code), target: '_blank' }, joinUrl(code)))))),
+        btn('Próbarésztvevők', botDialog), btn('Excel-export', () => download(`alapitok-${code}.csv`, L.toCsv(L.exportRows(state)))),
+        btn('Kivetítő megnyitása', () => window.open(link({ p: code }), 'founders-projector-' + code), 'primary'))];
+  }
+  async function botDialog() {
+    const c = h('input', { type: 'number', min: 1, max: 20, value: active().length ? 4 : 9, 'aria-label': 'Hány próbarésztvevő?' });
+    const n = await dialog('Próbarésztvevők', h('div', {}, h('p', {}, 'Kitalált résztvevők, akik maguktól beküldik a válaszaikat. Így egyedül is végigpróbálhatod a játékot. Valódi tréningen ne használd, mert a válaszaik beleszámítanak az eredményekbe.'), h('label', {}, 'Hány főt kérsz?', c),
+      h('p', {}, 'Te is beléphetsz melléjük: ', h('a', { href: joinUrl(code), target: '_blank' }, 'résztvevői ablak megnyitása'))), [['Mégse', null], ['Hozzáadom', () => Math.max(1, Math.min(20, Number(c.value) || 0)), 'primary']]);
+    if (n) addBots(store, code, n, active().map(name)).catch(e => { console.error(e); toast('Nem sikerült hozzáadni.'); });
   }
 
-  function phaseEl() {
+  async function goPhase(target) {
+    const { errors, warnings } = L.checkPhase(state, target);
+    if (errors.length) { dialog('Előbb ezt kell rendezni', h('ul', {}, errors.map(e => h('li', {}, e)))); return; }
+    if (warnings.length && !(await ask(`Indulhat: ${phaseOf(target).label}?`, warnings, 'Igen, indulhat'))) return;
+    const res = L.openPhase(state, target);
+    // A kivetítő a fázishoz illő első képre vált; a tréner bármikor átállíthatja.
+    if (!res.error) res.state.projector = { ...res.state.projector, view: CUES[target].views[0], step: 1, pid: null };
+    apply(res); scrollTo({ top: 0 });
+  }
+  function stepsEl() {
     const ci = phaseIndex(state.phase);
-    const next = PHASES[ci + 1];
-    const go = target => {
-      const { errors, warnings } = L.checkPhase(state, target);
-      if (errors.length) { alert(errors.join('\n')); return; }
-      if (warnings.length && !confirm(warnings.join('\n\n') + '\n\nFolytatod?')) return;
-      apply(L.openPhase(state, target));
-    };
-    const sel = h('select', { onchange: e => { selPhase = e.target.value; } },
-      PHASES.map(p => h('option', { value: p.id, selected: (selPhase || state.phase) === p.id }, p.id + ' – ' + p.label)));
-    return h('section', { class: 'panel' },
-      h('h2', {}, 'Fázis'),
-      h('div', { class: 'phase-now' }, h('span', { class: 'pill' }, state.phase), ' ', phaseOf(state.phase).label, ' ', statusLine()),
-      h('div', { class: 'actions' },
-        next ? h('button', { class: 'primary', onclick: () => go(next.id) }, `Következő: ${next.label}`) : null,
-        h('span', { class: 'muted' }, 'Ugrás:'), sel, h('button', { onclick: () => go(sel.value) }, 'Megnyitás')));
+    return PHASES.map((p, i) => h('button', { class: i === ci ? 'on' : i < ci ? 'done' : null, 'aria-current': i === ci ? 'step' : null, title: p.label, onclick: () => { if (i !== ci) goPhase(p.id); } }, h('span', {}, p.short)));
   }
 
-  function statusLine() {
+  function progress() {
     const key = phaseOf(state.phase).key;
-    if (!key) return null;
-    if (L.GRP_KEYS.includes(key)) {
-      const done = state.groups.filter(g => state.grec[g.id]?.[key]).length;
-      return h('span', { class: 'muted' }, `· ${done}/${state.groups.length} csoport küldte be`);
-    }
-    const all = state.groups.flatMap(g => g.members);
-    const done = all.filter(p => state.rec[p]?.[key]).length;
-    return h('span', { class: 'muted' }, `· ${done}/${all.length} fő küldte be`);
+    if (!key) return state.phase === 'F0' ? { text: `${active().length} fő lépett be`, done: 0, all: 0, miss: [] } : null;
+    if (L.GRP_KEYS.includes(key)) { const miss = state.groups.filter(g => !state.grec[g.id]?.[key]); return { done: state.groups.length - miss.length, all: state.groups.length, unit: 'csoport', miss: miss.map(g => g.name) }; }
+    const all = state.groups.flatMap(g => g.members), miss = all.filter(p => !state.rec[p]?.[key]);
+    return { done: all.length - miss.length, all: all.length, unit: 'fő', miss: miss.map(name) };
+  }
+  function nowPanel() {
+    const ci = phaseIndex(state.phase), next = PHASES[ci + 1], cue = CUES[state.phase], pr = progress();
+    const f0 = state.phase === 'F0' && !state.groups.length;
+    const full = pr?.all ? pr.done === pr.all : true;
+    return [h('h2', {}, phaseOf(state.phase).label), h('p', { class: 'lead' }, cue.now), h('p', { class: 'watch' }, cue.watch),
+      pr ? h('div', { class: 'prog' }, h('b', {}, pr.text || `${pr.done} / ${pr.all} ${pr.unit} kész`), pr.all ? h('div', { class: 'track' }, h('i', { style: `width:${pr.done / pr.all * 100}%` })) : null, pr.all && pr.miss.length ? h('p', {}, 'Még dolgozik: ' + pr.miss.join(', ')) : null) : null,
+      state.phase === 'F7' || state.phase === 'F8' ? h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: state.showSummary, onchange: e => setState({ ...state, showSummary: e.target.checked }) }), 'A résztvevők a telefonjukon is megnézhetik a saját eredményüket') : null,
+      h('div', { class: 'actions' }, f0 ? btn('Csoportok kialakítása', () => apply(L.autoGroups(state)), 'primary big') : next ? h('button', { class: full ? 'primary big' : 'big', 'data-f': 'next', onclick: () => goPhase(next.id) }, `Következő: ${next.label}`) : null)];
   }
 
   function projectorEl() {
-    const pj = state.projector;
-    const setPj = patch => setState({ ...state, projector: { ...pj, ...patch } });
-    const views = [['K1', 'Csatlakozás'], ['K2', 'Állapot'], ['K3', 'Négy döntés'], ['K4', 'Indoklások'], ['K5', 'Vakfolt'],
-      ['K6', 'Csoportok'], ['K7', 'A két eszköz'], ['K8', 'Gyenge pontok'], ['K9', 'Átvitel'], ['K0', 'Elsötétítés']];
-    const groupSel = h('select', { onchange: e => setPj({ gid: e.target.value || null, pid: null }) },
-      h('option', { value: '' }, 'Összes csoport'), state.groups.map(g => h('option', { value: g.id, selected: pj.gid === g.id }, g.name)));
+    const pj = state.projector, setPj = patch => setState({ ...state, projector: { ...pj, ...patch } });
+    const vb = id => h('button', { class: pj.view === id ? 'on' : null, 'data-f': 'v' + id, onclick: () => setPj({ view: id, step: 1, pid: null }) }, VIEWS[id]);
+    const rec = CUES[state.phase].views, rest = Object.keys(VIEWS).filter(v => !rec.includes(v));
     const members = pj.gid ? (state.groups.find(g => g.id === pj.gid)?.members || []) : state.groups.flatMap(g => g.members);
-    const pidSel = h('select', { onchange: e => setPj({ pid: e.target.value || null }) },
-      h('option', { value: '' }, 'Mindenki'), members.map(p => h('option', { value: p, selected: pj.pid === p }, name(p))));
-    return h('section', { class: 'panel' }, h('h2', {}, 'Kivetítő'),
-      h('div', { class: 'tabs' }, views.map(([id, label]) => h('button', { class: pj.view === id ? 'on' : null, onclick: () => setPj({ view: id, step: 1 }) }, label))),
-      h('div', { class: 'actions' }, 'Csoport: ', groupSel, ' Résztvevő: ', pidSel,
-        pj.view === 'K3' ? h('button', { onclick: () => setPj({ step: pj.step === 2 ? 1 : 2 }) }, pj.step === 2 ? 'Csak a tanácsadói döntések' : 'Alapítói döntések felfedése') : null,
-        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: pj.anon, onchange: e => setPj({ anon: e.target.checked }) }), 'Név nélkül')));
-  }
-
-  function keyStatus(pid, key) {
-    if (state.rec[pid]?.[key]) return h('span', { class: 'st ok', title: 'Beküldve' }, '✓');
-    const sub = playerById(pid)?.sub?.[key];
-    if (sub && !sub.submitted) return h('span', { class: 'st draft', title: 'Dolgozik rajta' }, '…');
-    return h('span', { class: 'st no', title: 'Még nincs' }, '–');
+    const sel = (label, val, opts, on) => h('label', {}, label, h('select', { onchange: e => { e.target.blur(); on(e.target.value || null); } }, opts.map(([v, t]) => h('option', { value: v, selected: v === (val || '') }, t))));
+    return [REVEAL[pj.view] ? h('button', { class: pj.step === 2 ? null : 'primary', 'data-f': 'rev', onclick: () => setPj({ step: pj.step === 2 ? 1 : 2 }) }, REVEAL[pj.view][pj.step === 2 ? 1 : 0]) : null,
+      h('p', { class: 'cap' }, 'Most ezeket érdemes'), h('div', { class: 'tabs' }, rec.map(vb)), h('details', { open: rest.includes(pj.view) }, h('summary', {}, 'További képek'), h('div', { class: 'tabs' }, rest.map(vb))),
+      h('div', { class: 'filters' }, sel('Csoport', pj.gid, [['', 'Mindegyik'], ...state.groups.map(g => [g.id, g.name])], v => setPj({ gid: v, pid: null })),
+        ['K4', 'K8'].includes(pj.view) ? sel('Résztvevő', pj.pid, [['', 'Mindenki'], ...members.map(p => [p, name(p)])], v => setPj({ pid: v })) : null),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: pj.anon, onchange: e => setPj({ anon: e.target.checked }) }), 'Nevek nélkül')].filter(Boolean);
   }
 
   function groupsEl() {
-    const assigned = new Set(state.groups.flatMap(g => g.members));
-    const free = state.order.filter(p => !state.removed?.[p] && !assigned.has(p));
-    const curKey = phaseOf(state.phase).key;
-    const moveSel = pid => h('select', { onchange: e => { if (e.target.value !== '') apply(L.movePlayer(state, pid, e.target.value === '-' ? null : e.target.value)); } },
-      h('option', { value: '' }, 'Áthelyezés…'), state.groups.map(g => h('option', { value: g.id }, g.name)), h('option', { value: '-' }, 'Csoporton kívülre'));
-    const memberHead = () => h('thead', {}, h('tr', {}, h('th', {}, 'Név'), h('th', {}, 'Szerep'), h('th', {}, 'Kész'), h('th', {}, 'Csoport'), h('th', {}, '')));
-    const playerRow = (pid, g) => h('tr', {},
-      h('td', {}, h('span', { class: online(pid) ? 'dot on' : 'dot' }), name(pid), g && g.scribe === pid ? h('span', { class: 'tag' }, 'jegyző') : null),
-      g ? h('td', {}, h('select', { onchange: e => apply(L.setRole(state, pid, e.target.value || null)) },
-        h('option', { value: '' }, '–'), letters(L.groupN(g)).map(l => h('option', { value: l, selected: state.roles[pid] === l }, l)))) : h('td', {}),
-      h('td', {}, curKey && !L.GRP_KEYS.includes(curKey) ? keyStatus(pid, curKey) : ''),
-      h('td', {}, moveSel(pid)),
-      h('td', {}, h('select', { onchange: e => {
-        const v = e.target.value; e.target.value = '';
-        if (v === 'merge') mergeDialog(pid);
-        if (v === 'remove' && confirm(`Eltávolítod: ${name(pid)}?`)) apply(L.removePlayer(state, pid));
-      } }, h('option', { value: '' }, 'Egyéb…'), h('option', { value: 'merge' }, 'Összevonás (újracsatlakozás)'), h('option', { value: 'remove' }, 'Eltávolítás'))));
-    return h('section', { class: 'panel' }, h('h2', {}, 'Csoportok'),
-      h('div', { class: 'actions' },
-        h('button', { onclick: () => { if (!state.groups.length || confirm('Az automatikus bontás felülírja a mostani csoportokat és szerepeket. Folytatod?')) apply(L.autoGroups(state)); } }, 'Automatikus csoportbontás'),
-        h('button', { onclick: () => apply(L.addGroup(state)) }, 'Új csoport'),
-        h('button', { onclick: () => { if (confirm('Minden csoportban újrasorsolod a szerepeket?')) apply(L.assignRoles(state, null)); } }, 'Szerepek sorsolása mindenhol')),
-      h('div', { class: 'groups' }, state.groups.map(g => h('div', { class: 'gcard' },
-        h('div', { class: 'ghead' }, h('b', {}, g.name), ` · ${g.members.length} fő`,
-          curKey && L.GRP_KEYS.includes(curKey) ? h('span', {}, ' · ', state.grec[g.id]?.[curKey] ? '✓ beküldve' : 'még nincs beküldve') : null),
-        h('div', { class: 'actions' },
-          'Jegyző: ', h('select', { onchange: e => apply(L.setScribe(state, g.id, e.target.value || null)) },
-            h('option', { value: '' }, '–'), g.members.map(p => h('option', { value: p, selected: g.scribe === p }, name(p)))),
-          ' Adatsor: ', h('select', { onchange: e => apply(L.setGroupN(state, g.id, Number(e.target.value))) },
-            [4, 5, 6].map(n => h('option', { value: n, selected: L.groupN(g) === n }, n + ' alapító'))),
-          h('button', { class: 'small', onclick: () => apply(L.assignRoles(state, g.id)) }, 'Szerepek sorsolása'),
-          h('button', { class: 'small', onclick: () => { const t = prompt('Csoport neve:', g.name); if (t) apply(L.renameGroup(state, g.id, t)); } }, 'Átnevezés'),
-          !g.members.length ? h('button', { class: 'small danger', onclick: () => apply(L.removeGroup(state, g.id)) }, 'Törlés') : null),
-        h('table', { class: 'data members' }, memberHead(), h('tbody', {}, g.members.map(p => playerRow(p, g))))))),
-      free.length ? h('div', { class: 'gcard free' }, h('b', {}, 'Csoporton kívül'), h('table', { class: 'data members' }, memberHead(), h('tbody', {}, free.map(p => playerRow(p, null))))) : null);
+    const assigned = new Set(state.groups.flatMap(g => g.members)), free = active().filter(p => !assigned.has(p)), key = phaseOf(state.phase).key;
+    const row = (pid, g) => {
+      const done = key && !L.GRP_KEYS.includes(key) && state.rec[pid]?.[key], sub = key && playerById(pid)?.sub?.[key];
+      return h('li', {}, h('button', { class: 'person', 'data-f': 'p' + pid, onclick: () => personDialog(pid) },
+        h('i', { class: online(pid) ? 'dot on' : 'dot', title: online(pid) ? 'Kapcsolódik' : 'Nem elérhető' }), h('span', { class: 'nm' }, name(pid)),
+        g?.scribe === pid ? h('span', { class: 'tag' }, 'jegyző') : null, state.roles[pid] ? h('span', { class: 'role' }, state.roles[pid]) : null,
+        key && g && !L.GRP_KEYS.includes(key) ? h('span', { class: done ? 'st ok' : 'st' }, done ? 'kész' : sub ? 'dolgozik' : 'vár') : null));
+    };
+    return [h('div', { class: 'hd' }, h('h2', {}, 'Csoportok'), h('div', { class: 'actions' },
+      state.groups.length ? btn('Újrakeverés', async () => { if (await ask('Újrakevered a csoportokat?', 'A mostani beosztás és a kiosztott szerepek elvesznek. A beküldött válaszok megmaradnak.', 'Újrakeverem')) apply(L.autoGroups(state)); }) : null, btn('Új csoport', () => apply(L.addGroup(state))))),
+    free.length ? h('div', { class: 'free' }, h('h3', {}, state.groups.length ? `Csoport nélkül: ${free.length} fő` : `Beléptek: ${free.length} fő`), h('ul', { class: 'people' }, free.map(p => row(p, null)))) : null,
+    !free.length && !state.groups.length ? h('p', {}, 'Még senki nem lépett be. Vetítsd ki a belépési QR-kódot, vagy adj hozzá próbarésztvevőket.') : null,
+    h('div', { class: 'groups' }, state.groups.map(g => {
+      const n = L.groupN(g), gk = key && L.GRP_KEYS.includes(key), bad = g.members.length !== n;
+      return h('div', { class: 'grp' }, h('div', { class: 'ghd' }, h('h3', {}, g.name), gk ? h('span', { class: state.grec[g.id]?.[key] ? 'st ok' : 'st' }, state.grec[g.id]?.[key] ? 'kész' : 'tárgyal') : null, h('button', { class: 'link', 'data-f': 'g' + g.id, onclick: () => groupDialog(g.id) }, 'Beállítások')),
+        bad || n < 4 || n > 6 ? h('p', { class: 'warn' }, bad && n >= 4 ? `${g.members.length} tag, ${n} alapítós adatsor` : `${g.members.length} fő. Legalább 4, legfeljebb 6 kell.`) : null,
+        h('ul', { class: 'people' }, g.members.map(p => row(p, g))));
+    }))].filter(Boolean);
   }
 
-  function mergeDialog(newPid) {
-    const others = state.order.filter(p => p !== newPid);
-    const list = others.map((p, i) => `${i + 1}. ${name(p)}${state.removed?.[p] ? ' (eltávolítva)' : ''}`).join('\n');
-    const ans = prompt(`${name(newPid)} melyik korábbi résztvevő adatait vegye át? (újracsatlakozás)\nÍrd be a sorszámot:\n\n${list}`);
-    const i = Number(ans) - 1;
-    if (!Number.isInteger(i) || !others[i]) return;
-    if (confirm(`${name(newPid)} átveszi ${name(others[i])} csoportját, szerepét és döntéseit. Folytatod?`)) apply(L.mergePlayer(state, others[i], newPid));
+  async function personDialog(pid) {
+    const g = L.groupOf(state, pid), n = g ? L.groupN(g) : 0; let act = null;
+    const grp = h('select', { id: 'dg' }, [['', 'Csoport nélkül'], ...state.groups.map(x => [x.id, x.name])].map(([v, t]) => h('option', { value: v, selected: v === (g?.id || '') }, t)));
+    const role = g ? h('select', { id: 'dr' }, [['', 'Nincs'], ...letters(n).map(l => [l, l + ' alapító'])].map(([v, t]) => h('option', { value: v, selected: v === (state.roles[pid] || '') }, t))) : null;
+    const scribe = g ? h('input', { type: 'checkbox', checked: g.scribe === pid }) : null;
+    const others = state.order.filter(p => p !== pid);
+    const old = h('select', {}, h('option', { value: '' }, 'Válassz…'), others.map(p => h('option', { value: p }, name(p) + (state.removed?.[p] ? ' (eltávolítva)' : ''))));
+    const res = await dialog(name(pid), h('div', {}, h('label', {}, 'Csoport', grp), role ? h('label', {}, 'Szerep (ha foglalt, cserélnek)', role) : null, scribe ? h('label', { class: 'check' }, scribe, 'Ő a csoport jegyzője') : null,
+      h('details', {}, h('summary', {}, 'Újra belépett, vagy elment'), h('label', {}, 'Vegye át ennek a résztvevőnek a helyét és válaszait', old), h('p', {}, h('button', { onclick: e => { act = act ? null : 'remove'; e.target.textContent = act ? 'Mentéskor eltávolítom' : 'Eltávolítás a foglalkozásból'; e.target.className = act ? 'danger on' : 'danger'; }, class: 'danger' }, 'Eltávolítás a foglalkozásból')))), [['Mégse', null], ['Mentés', true, 'primary']]);
+    if (!res) return;
+    if (act === 'remove') { apply(L.removePlayer(state, pid)); return; }
+    if (old.value) { apply(L.mergePlayer(state, old.value, pid)); return; }
+    if (grp.value !== (g?.id || '')) { apply(L.movePlayer(state, pid, grp.value || null)); return; }
+    if (role && role.value !== (state.roles[pid] || '')) apply(L.setRole(state, pid, role.value || null));
+    if (scribe && scribe.checked !== (g.scribe === pid)) apply(L.setScribe(state, g.id, scribe.checked ? pid : null));
+  }
+  async function groupDialog(gid) {
+    const g = state.groups.find(x => x.id === gid); let re = false;
+    const nm = h('input', { value: g.name, maxlength: 40 }), num = h('select', {}, [4, 5, 6].map(k => h('option', { value: k, selected: L.groupN(g) === k }, k + ' alapító')));
+    const res = await dialog(g.name, h('div', {}, h('label', {}, 'Név', nm), h('label', {}, 'Alapítói adatsor', num), h('p', {}, h('button', { onclick: e => { re = !re; e.target.textContent = re ? 'Mentéskor újrasorsolom' : 'Szerepek újrasorsolása'; } }, 'Szerepek újrasorsolása')),
+      !g.members.length ? h('p', {}, 'Üres csoport, törölhető.') : null), [['Mégse', null], !g.members.length ? ['Törlés', 'del', 'danger'] : null, ['Mentés', true, 'primary']].filter(Boolean));
+    if (!res) return; if (res === 'del') { apply(L.removeGroup(state, gid)); return; }
+    if (nm.value.trim() && nm.value !== g.name) apply(L.renameGroup(state, gid, nm.value));
+    if (Number(num.value) !== L.groupN(g)) apply(L.setGroupN(state, gid, Number(num.value)));
+    if (re) apply(L.assignRoles(state, gid));
   }
 
-  const KEY_LABEL = { D1: 'Egyéni tanácsadói', G2: 'Közös tanácsadói', D3: 'Egyéni alapítói', weak: 'Gyenge pontok', G4: 'Taggyűlés', est: 'Becslés', transfer: 'Átvitel' };
-  function recText(key, r) {
-    if (!r) return '–';
-    switch (key) {
-      case 'D1': case 'D3': case 'G2': return wText(r.w) + (r.text ? ' — ' + r.text : '');
-      case 'G4': return wText(r.w);
-      case 'weak': return '1. ' + r.a + (r.b ? '  2. ' + r.b : '');
-      case 'est': return `többiek: ${r.others}, maga: ${r.self}`;
-      case 'transfer': return r.situation + ' → ' + ['Szabály előre', 'Saját gyengeség', 'Mindkettő'][r.tool] + (r.text ? ' (' + r.text + ')' : '');
-    }
+  // ---------- beküldések ----------
+  const LABEL = { D1: 'Tanácsadóként', G2: 'Közös javaslat', D3: 'Alapítóként', weak: 'Gyenge pontok', G4: 'Taggyűlés', est: 'Becslés', transfer: 'Átvitel' };
+  function brief(key, r) {
+    if (!r) return h('span', { class: 'none' }, '–');
+    if (r.w) return h('div', {}, weightBar(r.w), r.text ? h('p', {}, r.text) : null);
+    if (key === 'weak') return h('p', {}, r.a + (r.b ? ' / ' + r.b : ''));
+    if (key === 'est') return h('p', {}, `többiek: ${r.others}, magára: ${r.self}`);
+    return h('p', {}, `${r.situation} (${TEXT.tools[r.tool].toLowerCase()})`);
   }
-  function editPrompt(key, cur) {
-    const ask = (q, d) => { const a = prompt(q, d ?? ''); if (a === null) throw new Error('mégse'); return a; };
-    const askW = d => ask('Súlyok (tőke, munka, árbevétel, egyenlő), összesen 100:', (d || [25, 25, 25, 25]).join(', ')).split(/[,;\s]+/).filter(Boolean).map(Number);
-    try {
-      switch (key) {
-        case 'D1': case 'D3': case 'G2': { const w = askW(cur?.w); if (!isValidWeights(w)) { alert('A súlyok összege legyen 100, egész számokkal.'); return null; } return { w, text: ask('Indoklás:', cur?.text) }; }
-        case 'G4': { const w = askW(cur?.w); if (!isValidWeights(w)) { alert('A súlyok összege legyen 100.'); return null; } return { w }; }
-        case 'weak': return { a: ask('1. gyenge pont:', cur?.a), b: ask('2. gyenge pont:', cur?.b) };
-        case 'est': return { others: Number(ask('Tipp a többiekre (0–100):', cur?.others)), self: Number(ask('Tipp magára (0–100):', cur?.self)) };
-        case 'transfer': return { situation: ask('Helyzet:', cur?.situation), tool: Number(ask('Eszköz: 0 = szabály előre, 1 = saját gyengeség, 2 = mindkettő', cur?.tool ?? 0)), text: ask('Megjegyzés:', cur?.text) };
-      }
-    } catch { return null; }
-  }
-
   function submissionsEl() {
-    const show = open.has('subs');
-    return h('section', { class: 'panel' }, h('h2', {}, 'Beküldések ',
-      h('button', { class: 'small', onclick: () => { show ? open.delete('subs') : open.add('subs'); render(); } }, show ? 'Elrejtés' : 'Megnyitás')),
-      show ? state.groups.map(g => h('div', { class: 'gcard' }, h('b', {}, g.name),
-        h('table', { class: 'data subs' },
-          h('tbody', {},
-            ['G2', 'G4'].map(key => h('tr', { class: 'grow' }, h('td', {}, 'Csoport'), h('td', {}, KEY_LABEL[key]), h('td', {}, recText(key, state.grec[g.id]?.[key])),
-              h('td', {}, h('button', { class: 'small', onclick: () => apply(L.reopenGroup(state, g.id, key, players)) }, 'Visszanyit'),
-                h('button', { class: 'small', onclick: () => { const v = editPrompt(key, state.grec[g.id]?.[key]); if (v) apply(L.trainerEditGroup(state, g.id, key, v)); } }, 'Szerkeszt')))),
-            g.members.flatMap(pid => L.IND_KEYS.map((key, i) => h('tr', {},
-              h('td', {}, i === 0 ? name(pid) + (state.roles[pid] ? ` (${state.roles[pid]})` : '') : ''),
-              h('td', {}, KEY_LABEL[key]), h('td', {}, recText(key, state.rec[pid]?.[key])),
-              h('td', {}, h('button', { class: 'small', onclick: () => apply(L.reopen(state, pid, key, players)) }, 'Visszanyit'),
-                h('button', { class: 'small', onclick: () => { const v = editPrompt(key, state.rec[pid]?.[key]); if (v) apply(L.trainerEdit(state, pid, key, v)); } }, 'Szerkeszt'))))))))) : null);
+    const hd = h('div', { class: 'hd' }, h('h2', {}, 'Válaszok'), state.groups.length ? btn(showSubs ? 'Elrejtem' : 'Megmutatom', () => { showSubs = !showSubs; render(); }) : null);
+    if (!state.groups.length || !showSubs) return state.groups.length ? [hd] : [];
+    const cols = L.IND_KEYS, only = state.projector.gid;
+    return [hd, h('p', {}, 'Koppints egy válaszra a teljes szövegért, a visszanyitáshoz, a javításhoz vagy a kivetítéshez.'), ...state.groups.filter(g => !only || g.id === only).map(g => {
+      const r = L.groupReport(state, g), cell = (key, rec, on) => h('td', {}, h('button', { class: 'cell', onclick: on, 'aria-label': LABEL[key] }, brief(key, rec)));
+      return h('div', { class: 'scroll' }, h('table', { class: 'subs' }, h('caption', {}, g.name), h('thead', {}, h('tr', {}, h('th', {}, 'Név'), h('th', {}, 'Szerep'), cols.slice(0, 2).map(k => h('th', {}, LABEL[k])), h('th', {}, 'Áttett pont'), cols.slice(2).map(k => h('th', {}, LABEL[k])))),
+        h('tbody', {}, r.members.map(m => h('tr', {}, h('th', {}, m.name), h('td', { class: 'c' }, m.role || '–'), cell('D1', m.rec.D1, () => recDialog(m.pid, 'D1')), cell('D3', m.rec.D3, () => recDialog(m.pid, 'D3')), h('td', { class: 'c big' }, m.shift13 == null ? '–' : fmtNum(m.shift13, 0)), cols.slice(2).map(k => cell(k, m.rec[k], () => recDialog(m.pid, k))))),
+          h('tr', { class: 'grow' }, h('th', {}, 'Közös döntés'), h('td', {}), cell('G2', r.grec.D2, () => recDialog(g.id, 'G2', true)), cell('G4', r.grec.D4, () => recDialog(g.id, 'G4', true)), h('td', { class: 'c big' }, r.shift24 == null ? '–' : fmtNum(r.shift24, 0)), h('td', { colspan: 3 })))));
+    })];
+  }
+  async function recDialog(id, key, isG) {
+    const rec = (isG ? state.grec : state.rec)[id]?.[key], who = isG ? state.groups.find(g => g.id === id).name : name(id);
+    const canShow = !isG && rec && ['D1', 'D3', 'weak'].includes(key);
+    const body = !rec ? h('p', {}, 'Még nem érkezett válasz.') : h('div', {}, rec.w ? weightBar(rec.w) : null, rec.text ? h('p', { class: 'q' }, rec.text) : null, key === 'weak' ? [h('p', { class: 'q' }, rec.a), rec.b ? h('p', { class: 'q' }, rec.b) : null] : null, key === 'est' || key === 'transfer' ? brief(key, rec) : null, rec.byTrainer ? h('p', {}, 'A tréner javította.') : null);
+    const res = await dialog(`${who}: ${LABEL[key].toLowerCase()}`, body, [['Bezárom', null], rec ? ['Visszanyitom', 're'] : null, [rec ? 'Javítom' : 'Kitöltöm helyette', 'edit'], canShow ? ['Kivetítem', 'show', 'primary'] : null].filter(Boolean).map(b => [b[0], b[1], b[2] || 'plain']));
+    if (res === 're') apply(isG ? L.reopenGroup(state, id, key, players) : L.reopen(state, id, key, players));
+    if (res === 'show') setState({ ...state, projector: { ...state.projector, view: key === 'weak' ? 'K8' : 'K4', gid: null, pid: id, step: 1 } });
+    if (res === 'edit') { const v = await editDialog(who, key, rec); if (v) apply(isG ? L.trainerEditGroup(state, id, key, v) : L.trainerEdit(state, id, key, v)); }
+  }
+  async function editDialog(who, key, rec) {
+    const ta = (v, l) => { const t = h('textarea', { rows: 3, maxlength: 1000, value: v || '' }); return [h('label', {}, l, t), () => t.value.trim()]; };
+    const num = (v, l) => { const t = h('input', { type: 'number', min: 0, max: 100, value: v ?? 0 }); return [h('label', {}, l, t), () => Math.round(Number(t.value))]; };
+    let els, get;
+    if (['D1', 'D3', 'G2', 'G4'].includes(key)) {
+      const ws = ['Tőke', 'Munka', 'Árbevétel', 'Egyenlő rész'].map((l, i) => num(rec?.w?.[i] ?? 25, l)), t = key === 'G4' ? null : ta(rec?.text, 'Indoklás');
+      els = [h('div', { class: 'four' }, ws.map(x => x[0])), t?.[0]]; get = () => ({ w: ws.map(x => x[1]()), ...(t ? { text: t[1]() } : {}) });
+    } else if (key === 'weak') { const a = ta(rec?.a, 'Első gyenge pont'), b = ta(rec?.b, 'Második gyenge pont'); els = [a[0], b[0]]; get = () => ({ a: a[1](), b: b[1]() }); }
+    else if (key === 'est') { const o = num(rec?.others, 'Tipp a többiekre'), s = num(rec?.self, 'Tipp magára'); els = [o[0], s[0]]; get = () => ({ others: o[1](), self: s[1]() }); }
+    else { const a = ta(rec?.situation, 'Helyzet'), s = h('select', {}, TEXT.tools.map((t, i) => h('option', { value: i, selected: rec?.tool === i }, t))); els = [a[0], h('label', {}, 'Eszköz', s)]; get = () => ({ situation: a[1](), tool: Number(s.value), text: rec?.text || '' }); }
+    const v = await dialog(`${who}: ${LABEL[key].toLowerCase()}`, h('div', {}, els), [['Mégse', null], ['Mentés', get, 'primary']]);
+    if (v?.w && !isValidWeights(v.w)) { await dialog('Nem mentettem el', h('p', {}, 'A négy súly összege pontosan 100 legyen, egész számokkal.')); return null; }
+    return v;
   }
 
   function logEl() {
-    const show = open.has('log');
-    return h('section', { class: 'panel' }, h('h2', {}, 'Napló ',
-      h('button', { class: 'small', onclick: () => { show ? open.delete('log') : open.add('log'); render(); } }, show ? 'Elrejtés' : 'Megnyitás')),
-      show ? h('ul', { class: 'log' }, (state.log || []).slice().reverse().map(l => h('li', {}, new Date(l.at).toLocaleTimeString('hu-HU'), ' – ', l.msg))) : null);
+    return [h('details', { open: showLog, ontoggle: e => { showLog = e.target.open; } }, h('summary', {}, 'Napló'), h('ul', { class: 'log' }, (state.log || []).slice().reverse().map(l => h('li', {}, new Date(l.at).toLocaleTimeString('hu-HU', { hour: '2-digit', minute: '2-digit' }) + ' ', l.msg))))];
   }
 }

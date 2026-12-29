@@ -3,8 +3,10 @@
 Telefonos tréningjáték az igazságosságról alkotott ítélet önérdekű torzításáról. A résztvevők először tanácsadóként, a szerepük ismerete nélkül dolgoznak ki nyereségelosztást egy baráti vállalkozásnak. Utána alapítóként, a saját szerepük ismeretében döntenek ugyanarról.
 
 - **Tréneri kezdőlap:** https://matebudai-hue.github.io/founders/?tr
+- **Kipróbáló mód** (szerver nélkül, egy böngészőben, próbarésztvevőkkel): https://matebudai-hue.github.io/founders/?demo
 - **Résztvevői belépés:** https://matebudai-hue.github.io/founders/ (a kivetített QR-kód ide visz, a kóddal együtt)
-- **Kivetítő:** a dashboard „Kivetítő ablak megnyitása” gombja (`?p=KÓD`)
+- **Egyszemélyes próbajáték:** https://matebudai-hue.github.io/founders/proba/
+- **Kivetítő:** a dashboard „Kivetítő megnyitása” gombja (`?p=KÓD`)
 
 A tréneri jog annál a böngészőnél van, amelyikben a foglalkozást létrehozták (anonim Firebase-azonosító, ahogy a Kreditjátékban). Résztvevői fiók nincs.
 
@@ -19,7 +21,7 @@ A tréneri jog annál a böngészőnél van, amelyikben a foglalkozást létreho
 | F4 | Saját gyengeség: két gyenge pont |
 | F5 | Taggyűlés (D4), a jegyző viszi be |
 | F6 | Vakfolt-becslés: tipp a többiekre és magára |
-| F7 | Kivezetés: kivetítő nézetek, saját összegzés a telefonon |
+| F7 | Kivezetés: kivetítő nézetek; a saját eredményt a tréner engedi meg a telefonokon |
 | F8 | Átvitel: saját helyzet és választott eszköz |
 | F9 | Lezárva |
 
@@ -32,6 +34,10 @@ A specifikáció: Google Drive, Alapítók mappa, `Alapítók – fejlesztési s
 - `src/engine.js` – számítások (részesedés, kerekítés, elmozdulás, vakfolt-mutatók, csoportbontás)
 - `src/logic.js` – állapotkezelés: beküldések befogadása, tréneri műveletek, résztvevői nézetek, export
 - `src/participant.js`, `src/trainer.js`, `src/projector.js` – a három felület
+- `src/table.js` – az asztal: festett hátterek és filmek (`docs/table/n4`, `n5`, `n6`), fölöttük élő 3D pénzkötegek (three.js)
+- `src/cues.js` – tréneri súgó, a kivetítő feladatszövegei és képválasztéka
+- `src/bots.js` – próbarésztvevők
+- `src/store-demo.js` – kipróbáló mód (localStorage)
 - `src/store-firebase.js` – Firestore (a Kreditjáték `kreditjatek-a644e` projektje, külön `founders` gyűjtemény)
 - `src/store-local.js` + `local.mjs` – helyi tesztszerver, Firebase nélkül
 - `docs/` – a GitHub Pages által kiszolgált, buildelt oldal (`docs/app.js` a build kimenete)
@@ -45,7 +51,7 @@ Adatmodell: `founders/{kód}` (tréneri állapot, csak a tréner olvassa), `foun
     npm test            # számítási és logikai tesztek
     npm run build       # docs/app.js
     npm run local       # http://localhost:8090/?tr – helyi tárolóval
-    python3 test/e2e.py # teljes végigjátszás 9 résztvevővel (fut a local szerver mellett)
+    python3 test/e2e.py 9 local # teljes végigjátszás próbarésztvevőkkel (fut a local szerver mellett)
 
 ## Első beállítás (egyszeri)
 
