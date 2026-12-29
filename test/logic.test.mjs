@@ -112,3 +112,14 @@ test('szerepcsere és újracsatlakozás', () => {
   assert.ok(s.rec.uj.D3);
   assert.ok(s.removed[a]);
 });
+
+test('a nagy gomb minden lépésen végigvisz, a Vissza pedig ugyanazon az úton hoz', async () => {
+  const { nextMove, prevMove, enterScene, CUES } = await import('../src/cues.js');
+  let s = { ...L.newState('x'), groups: [{ id: 'g' }] }, n = 0;
+  const go = (m, last) => (m.kind === 'scene' ? enterScene(s, m.i) : enterScene({ ...s, phase: m.id }, last ? CUES[m.id].scenes.length - 1 : 0));
+  const seen = [];
+  for (let m = nextMove(s); m.kind !== 'export'; m = nextMove(s)) { seen.push(s.phase + s.scene); s = go(m); assert.ok(++n < 40); }
+  assert.equal(s.phase, 'F9'); assert.equal(s.showSummary, true);
+  while (prevMove(s)) { s = go(prevMove(s), true); assert.equal(s.phase + s.scene, seen.pop()); }
+  assert.equal(s.phase, 'F0');
+});

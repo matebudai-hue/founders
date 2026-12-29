@@ -11,7 +11,7 @@ export const GRP_KEYS = ['G2', 'G4'];
 
 export function newState(title) {
   return {
-    v: 1, title: title || 'Alapítók', phase: 'F0',
+    v: 1, title: title || 'Alapítók', phase: 'F0', scene: 0,
     groups: [], roles: {}, rec: {}, grec: {}, reopen: {}, names: {}, order: [], removed: {},
     showSummary: false,
     projector: { view: 'K1', gid: null, step: 1, anon: false, pid: null },
@@ -131,7 +131,7 @@ export function movePlayer(state, pid, gid) {
   const target = s.groups.find(g => g.id === gid);
   if (target) target.members.push(pid);
   addLog(s, `${nameOf(s, pid)} áthelyezve: ${target ? target.name : 'csoporton kívül'}`);
-  const warn = phaseIndex(s.phase) >= 1 ? 'A csoport alapítói adatsora a létszám rögzítésekor dőlt el. A tagság változott, a szerepeket ellenőrizd.' : null;
+  const warn = phaseIndex(s.phase) >= 1 ? 'Változott a csoport létszáma. Nézd meg, mindenkinek van-e szerepe.' : null;
   return { state: s, warning: warn };
 }
 
@@ -187,8 +187,8 @@ export function setRole(state, pid, letter) {
 export function checkPhase(state, target) {
   const errors = [], warnings = [];
   const ti = phaseIndex(target), ci = phaseIndex(state.phase);
-  if (ti < ci) warnings.push('Visszalépsz egy korábbi fázisba. A már befogadott beküldések megmaradnak.');
-  if (ti > ci + 1) warnings.push('Átugrasz egy vagy több fázist.');
+  if (ti < ci) warnings.push('A telefonokon is a korábbi lépés jelenik meg. A beküldött válaszok megmaradnak.');
+  if (ti > ci + 1) warnings.push('Kihagysz egy vagy több lépést.');
   const assigned = new Set(state.groups.flatMap(g => g.members));
   const free = state.order.filter(p => !state.removed?.[p] && !assigned.has(p));
   if (ti >= 1 && free.length) warnings.push(`${free.length} résztvevő nincs csoportban: ${free.map(p => nameOf(state, p)).join(', ')}.`);
@@ -207,10 +207,10 @@ export function checkPhase(state, target) {
   if (key && ti > ci) {
     if (GRP_KEYS.includes(key)) {
       const miss = state.groups.filter(g => !state.grec[g.id]?.[key]).map(g => g.name);
-      if (miss.length) warnings.push('Még nem küldte be: ' + miss.join(', ') + '.');
+      if (miss.length) warnings.push('Még nem küldte be: ' + miss.join(', ') + '. Ha most továbblépsz, a válaszuk hiányozni fog.');
     } else {
       const miss = state.groups.flatMap(g => g.members).filter(p => !state.rec[p]?.[key]).map(p => nameOf(state, p));
-      if (miss.length) warnings.push(`Még nem küldte be (${miss.length}): ${miss.join(', ')}.`);
+      if (miss.length) warnings.push(`Még nem küldte be: ${miss.join(', ')}. Ha most továbblépsz, a válaszuk hiányozni fog.`);
     }
   }
   return { errors, warnings };
@@ -231,7 +231,7 @@ export function openPhase(state, target, rnd = Math.random) {
     }
   }
   s.phase = target;
-  addLog(s, 'Fázis: ' + PHASES[ti].label);
+  addLog(s, 'Lépés: ' + PHASES[ti].label);
   return { state: s };
 }
 

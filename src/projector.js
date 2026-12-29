@@ -10,6 +10,14 @@ import { joinUrl } from './trainer.js';
 export async function startProjector(store, root, code) {
   await store.init();
   let state = null, players = [], owner = true, last = '', stage = null;
+  // A dashboard innen tudja, hogy nyitva van-e a kivetítő ablaka.
+  if (!params.has('mini')) {
+    if (typeof BroadcastChannel !== 'undefined') { const ch = new BroadcastChannel('founders-' + code); ch.onmessage = e => { if (e.data === 'ping') ch.postMessage('pong'); }; ch.postMessage('pong'); }
+    const hint = h('div', { class: 'fshint' }, 'Kattints ide a teljes képernyőhöz'); document.body.append(hint);
+    document.addEventListener('click', () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.().catch(() => {}); });
+    document.addEventListener('fullscreenchange', () => hint.classList.toggle('hide', !!document.fullscreenElement));
+    setTimeout(() => hint.classList.add('hide'), 12000);
+  }
   store.watchGame(code, g => {
     if (!g) return;
     owner = g.trainerUid === store.uid;
@@ -29,7 +37,7 @@ export async function startProjector(store, root, code) {
     const pj = state.projector;
     const groups = pj.gid ? state.groups.filter(g => g.id === pj.gid) : state.groups;
     // Csak akkor rajzol újra, ha a kivetített tartalom változott.
-    const sig = JSON.stringify([pj, state.phase, state.title, state.groups, state.names, state.roles, state.rec, state.grec, pj.view === 'K1' ? players.map(p => p.playerId) : 0]);
+    const sig = JSON.stringify([pj, state.phase, state.showSummary, state.title, state.groups, state.names, state.roles, state.rec, state.grec, pj.view === 'K1' ? players.map(p => p.playerId) : 0]);
     if (sig === last) return; last = sig;
     const body = ({
       K0: () => h('div', { class: 'blank' }), K1: joinView, K2: statusView, KT: () => tablesView(groups, pj.step), K3: () => decisionsView(groups, pj.step),
@@ -61,9 +69,9 @@ export async function startProjector(store, root, code) {
   }
 
   function statusView() {
-    const ph = phaseOf(state.phase), key = ph.key, cue = CUES[ph.id], ns = state.groups.map(g => L.groupN(g)), n = ns.find(x => x === 5) || ns.find(x => x >= 4 && x <= 6) || 5;
+    const ph = phaseOf(state.phase), key = ph.key, own = ph.id === 'F7' && state.showSummary, cue = own ? { ...CUES.F7, title: 'A saját eredményed', task: 'Nézd meg a telefonodon, mi változott nálad.' } : CUES[ph.id], ns = state.groups.map(g => L.groupN(g)), n = ns.find(x => x === 5) || ns.find(x => x >= 4 && x <= 6) || 5;
     return h('div', { class: 'status' }, h('div', { class: 'sl2' }, h('h1', {}, cue.title), cue.task ? h('p', { class: 'xl' }, cue.task) : null,
-      h('div', { class: 'pgroups' }, state.groups.map(g => {
+      ph.id === 'F7' || ph.id === 'F9' ? null : h('div', { class: 'pgroups' }, state.groups.map(g => {
         const grp = key && L.GRP_KEYS.includes(key), done = grp ? (state.grec[g.id]?.[key] ? 1 : 0) : g.members.filter(p => state.rec[p]?.[key]).length, all = grp ? 1 : g.members.length;
         return h('div', { class: 'pcard' }, h('h2', {}, g.name), key ? h('p', {}, grp ? (done ? 'Kész' : 'Tárgyalnak') : `${done} / ${all} kész`) : h('p', {}, g.members.map(label).join(', ')),
           key ? h('div', { class: 'btrack thin' }, h('span', { class: 'bfill b3', style: `width:${done / (all || 1) * 100}%` })) : null);

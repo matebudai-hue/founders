@@ -63,6 +63,17 @@ export function dialog(title, body, buttons = [['Rendben', true]]) {
     document.body.append(d); d.showModal();
   });
 }
+// Egyszerű választólista: minden sor egy gomb. Mégse esetén null.
+export function choose(title, items, intro, cls = '') {
+  return new Promise(res => {
+    const done = v => { d.close(); d.remove(); res(v); };
+    const d = h('dialog', { class: 'dlg' }, h('h2', {}, title), intro ? h('p', {}, intro) : null,
+      h('div', { class: 'menu ' + cls }, items.filter(Boolean).map(([t, v, sub, cls]) => h('button', { class: cls, onclick: () => done(v) }, h('b', {}, t), sub ? h('span', {}, sub) : null))),
+      h('div', { class: 'actions end' }, h('button', { onclick: () => done(null) }, 'Bezárom')));
+    d.addEventListener('cancel', e => { e.preventDefault(); done(null); });
+    document.body.append(d); d.showModal();
+  });
+}
 export const ask = (title, text, yes = 'Folytatom') => dialog(title, h('div', {}, [text].flat().map(t => h('p', {}, t))), [['Mégse', null], [yes, true, 'primary']]);
 export async function askText(title, value = '', maxlength = 80) {
   const i = h('input', { value, maxlength, 'aria-label': title });
